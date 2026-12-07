@@ -53,6 +53,7 @@ void task_system_controller::run(void) {
 	float x_r[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 	float u = 0.0f;
 	uint16_t next_head = 0;
+	int16_t u_cmd;
 	std::array<float, 4> x_hat{{0.0f, 0.0f, 0.0f, 0.0f}};
 	static Kalman observer(x_hat);
 	bool observer_init = false;
@@ -178,7 +179,7 @@ void task_system_controller::run(void) {
 				
 				go->put(0);
 				
-				motor_command->put(u);
+				motor_command->put(u_cmd);
 				
 				// Atomic read of state to prevent race conditions
 				taskENTER_CRITICAL();
@@ -207,13 +208,21 @@ void task_system_controller::run(void) {
 				planner.plan(x_hat.data());
 				
 				// Error handling for too great of angle
-				if ((x[2] - angle_set >= 0.2616) || (x[2] - angle_set < -0.2616)){
+				if ((x[2] - angle_set >= 0.35) || (x[2] - angle_set < -0.35)){
 					*p_serial << "Outside Angle Recovery" << endl;
 					transition_to(100);
 				}
 				
 				u = controller.calculate_action(x_hat.data(), x_r, position_set, angle_set);
-				observer.predict(u * (24.0f / 1600.0f));
+				// Boost past static friction or don't bother
+				u_cmd = (int16_t)u;
+				if ((u_cmd > 0) && (u_cmd < 220)) {
+					u_cmd = 220;
+				}
+				else if ((u_cmd < 0) && (u_cmd > -220)) {
+					u_cmd = -220;
+				}
+				observer.predict(u_cmd * (24.0f / 1600.0f));
 				
 				if (runs % 1 == 0) {
 					next_head = telemetry_head;
